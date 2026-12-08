@@ -25,11 +25,29 @@
       "strict": false
     },
     {
+      "name": "architecture-drift",
+      "source": "./",
+      "description": "Check a documented architecture baseline against the code, classify drift as undocumented, violation or stale, and turn dependency rules into executable checks (import-linter, dependency-cruiser). Use when architecture docs may be stale, before a release or review, or when asked whether the code still follows its architecture.",
+      "skills": [
+        "./skills/architecture-drift"
+      ],
+      "strict": false
+    },
+    {
       "name": "architecture-pattern-selector",
       "source": "./",
       "description": "Recommend architecture patterns (monolith, microservices, serverless, modular monolith) based on scale, team size, and constraints. Use when cto-architect needs to select the right architectural approach for a new system or migration.",
       "skills": [
         "./skills/architecture-pattern-selector"
+      ],
+      "strict": false
+    },
+    {
+      "name": "architecture-retrofit",
+      "source": "./",
+      "description": "Reverse engineer an as-is architecture baseline from the code of a repository that has no architecture documentation, from re-runnable evidence, with every claim tagged Observed, Assumed or Unknown. Use when asked what the architecture of an existing code base is, to retrofit or document an architecture, or before refactoring code nobody can explain.",
+      "skills": [
+        "./skills/architecture-retrofit"
       ],
       "strict": false
     },
