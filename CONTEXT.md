@@ -101,6 +101,19 @@ _Avoid_: Requirements (those are for new work), specification, documentation (to
 A compiler and build system of the same age as the code, usually inside a container, because a current compiler cannot build the old code.
 _Avoid_: Legacy toolchain (ambiguous: it can mean an old tool or a tool for old code).
 
+## Language: architecture
+
+These terms come from the architecture retrofit and drift skills.
+
+**As-is baseline**:
+A written description of what the code does today: its units, their dependencies, and the evidence for each claim. It is not the README and not the target. Each claim is tagged Observed, Assumed, or Unknown.
+
+**Architecture unit**:
+The grain at which a repo is described. Default is the C4 *component* (a group of files with one responsibility, smaller than a deployable container, larger than a file). A repo may really use layers, bounded contexts, packages, or containers instead; the skill says which it chose.
+
+**Architecture drift**:
+Any difference between the documented architecture and the code, in either direction. Classified as undocumented (code has it, doc does not), violation (breaks a rule the doc states on purpose), or stale (doc says what the code no longer does).
+
 ## Example dialogue
 
 **Dev:** I want grill to pick defaults without asking every time.  
