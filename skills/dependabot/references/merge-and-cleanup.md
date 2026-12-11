@@ -7,11 +7,40 @@ Disclosed reference for [`SKILL.md`](../SKILL.md) Step 8.
 Prefer squash, authored by you. A squash commit takes the author you pass
 with `--author-email`; a rebase replays Dependabot's own commit and can never
 count as yours. Use your GitHub noreply address, so your personal email stays
-out of public history:
+out of public history.
+
+### Which noreply address
+
+GitHub accepts only an address linked to your account. Most accounts have
+`<id>+<login>@users.noreply.github.com`. Some that turned on a private email
+before 2017-07-18 have only `<login>@users.noreply.github.com`, and GitHub
+refuses the `<id>+` form for them with `GraphQL: Invalid email address
+(mergePullRequest)` (sir-read-a-lot#78, an account from 2014). `gh api user/emails` would list the right one, but needs
+the `user` token scope, which the default `gh` login lacks. So take the
+address GitHub itself put on your earlier commits, then the two known forms:
 
 ```bash
-gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"'
+read -r login id < <(gh api user --jq '"\(.login) \(.id)"')
+seen=$(gh api "repos/<repo>/commits?author=$login&per_page=30" --jq \
+  '[.[].commit.author.email | select(endswith("@users.noreply.github.com"))][0] // empty')
+merged=
+# $seen unquoted on purpose: when empty it adds no candidate.
+for email in $seen "$id+$login@users.noreply.github.com" "$login@users.noreply.github.com"; do
+  out=$(gh pr merge <number> --repo <repo> --squash --delete-branch \
+    --author-email "$email" --match-head-commit <reviewed-head-sha> 2>&1) && { merged=$email; break; }
+  echo "$out" | grep -q "Invalid email address" || break   # any other refusal: stop
+done
+if [ -n "$merged" ]; then echo "merged as $merged"
+elif echo "$out" | grep -q "Invalid email address"; then echo "ALL_REFUSED"
+else echo "$out"; fi
 ```
+
+The filter keeps only noreply addresses, so a personal email on an old commit
+is never reused. A refused email merges nothing (sir-read-a-lot#78 stayed open
+after the refusal), so the next try is safe. Any other refusal (head moved,
+checks, protection) ends the loop and prints its error. On `ALL_REFUSED`, merge
+without `--author-email` and say in the report that the commit stays
+Dependabot's. Report the `merged as` address.
 
 A squash commit that carries an email linked to your account counts as a
 contribution once it is on the default branch. What it loses is Dependabot's

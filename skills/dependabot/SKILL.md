@@ -284,8 +284,7 @@ using the strategy from Step 0. Squash, authored by you, is the default:
 
 ```bash
 gh pr merge <number> --repo <repo> --squash --delete-branch \
-  --author-email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')" \
-  --match-head-commit <reviewed-head-sha>
+  --author-email "<your noreply address>" --match-head-commit <reviewed-head-sha>
 ```
 
 `--match-head-commit` makes sure the merged commit is the one you reviewed.
@@ -293,7 +292,8 @@ If Dependabot pushed in the meantime, the merge fails: review again.
 
 **Merge strategy and cleanup.** Squash, with your noreply address as the
 commit author, so the merge counts as your commit and you are the first
-contact when it breaks. Use rebase only when the repo disallows squash
+contact when it breaks. The noreply address differs per account: derive it
+as the reference shows. Use rebase only when the repo disallows squash
 (the commit then stays Dependabot's), and drop `--author-email`. Never a merge
 commit unless it is the only strategy allowed. After the merges, remove leftover `dependabot/*` branches that have
 no open PR. Details and commands:
@@ -387,6 +387,7 @@ run. A rule with no row is a hypothesis, not policy.
 | Full run, dev-dependency group | [pkuppens.github.io #133](https://github.com/pkuppens/pkuppens.github.io/pull/133) (8 updates, minor) | approved, rebase-merged, `main` deploy run green | R1-R7, review, merge, babysit and branch check all ran through the skill. A stale local base ref once faked a major (Step 5a now fetches first). |
 | Revert path | rehearsed in scratch clones only, [#52](https://github.com/pkuppens/skills/pull/52), [#92](https://github.com/pkuppens/skills/issues/92) | range revert, newest first, restores the files | The git mechanics work. A real red base run has not happened, so the analyse-and-recommend step is unproven. |
 | Cooldown by severity, dry run of the classifier only | [babblr #373](https://github.com/pkuppens/babblr/pull/373) (jest-dom 8.0.0 plus minors and patches) | expected: review advice, not a hold | Major old enough, minors too young: the worst package decides, and a young minor gets review advice. No comment was posted from the new templates yet. |
+| Merge author refused | [sir-read-a-lot #78](https://github.com/pkuppens/sir-read-a-lot/pull/78) (typescript 5.9.3 to 6.0.3) | `<id>+<login>` noreply refused with `Invalid email address`; merged as `dependabot[bot]` | An account that set up a private email before 2017-07-18 can have only the `<login>@` noreply form: derive the address from your own commits ([#111](https://github.com/pkuppens/skills/issues/111)). The derive-and-retry loop is not yet exercised on a real PR. |
 
 The review checks (Step 5a) and the major path ran by hand, not yet end to
 end through the skill ([#90](https://github.com/pkuppens/skills/issues/90)).
