@@ -20,10 +20,47 @@ manifest and the body disagree about a version, means the package list you
 are about to put in a review is not trustworthy — hold instead of guessing
 which source is right.
 
-If it prints `NO_VERSION_CHANGES_FOUND` (non-npm ecosystem, or neither
+**uv and pip.** `uv.lock`, `pyproject.toml` and `requirements*.txt` hunks are
+read file by file. Any decrease wins over the increases. Limits: only `==`,
+`~=` and `>=` constraints are read, and a `uv.lock` hunk must show the package
+`name` next to its `version` (the default diff context does).
+
+If it prints `NO_VERSION_CHANGES_FOUND` (another ecosystem, or neither
 source yields a pair), parse the PR title's "from X to Y" wording by hand and
 apply the same rule — treating anything you can't pin to a concrete old→new
 pair as `unclassifiable`, which holds.
+
+## Downgrade PRs
+
+A downgrade usually comes from the branch, not from a decision: a stale
+manifest, a bad rebase or a merge that kept old lines. Do not merge it. Check
+whether the base branch is fine without it:
+
+1. **Nothing to gain.** On the current `origin/<base>` (`git show
+   origin/<base>:uv.lock`, not the PR's merge base), every package in the PR
+   is at the PR's target version or higher.
+2. **CI passes** on that base SHA (R7 in [review-checks.md](review-checks.md)).
+3. **Local tests pass** on that SHA: CI's install and test commands, in a
+   throwaway worktree (as R6).
+
+All three hold: close it, with the evidence.
+
+```bash
+gh pr review <n> --repo <repo> --comment --body "..."   # Template B, superseded
+gh pr close <n> --repo <repo> --comment "Superseded: {package} is {base_version} on {base}, CI and local tests pass at {base_sha}."
+```
+
+Dependabot will not offer the closed version again, which costs nothing: the
+base branch is already past it.
+
+Otherwise hold:
+
+- The PR also carries a real upgrade: comment `@dependabot recreate`, and
+  judge the new diff.
+- CI or local tests fail on the base branch: the lower version may be a
+  needed fix. Report it, and treat it as a possible
+  [version cap](version-caps.md).
+- Local tests could not run: say so and leave the PR open.
 
 ## GitHub Actions tags
 

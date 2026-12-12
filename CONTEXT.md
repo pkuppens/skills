@@ -4,6 +4,10 @@ Canonical Agent Skills library for Cursor, Claude, and Codex. This file is the d
 
 ## Language
 
+**Version cap**:
+Any rule that keeps a dependency below a newer release: an upper bound or pin in a manifest, or a Dependabot `ignore` condition. It carries a reason and a date to revalidate it.
+_Avoid_: Hold (that is a review verdict on one PR), freeze.
+
 **Skill library**:
 The `pkuppens/skills` repository: portable `SKILL.md` trees under `skills/`, validated in CI.
 _Avoid_: App, product, monorepo (for this repo alone).

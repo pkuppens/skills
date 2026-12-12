@@ -52,5 +52,8 @@ asked. Every change goes through a PR; never push to the base branch.
    | Advisory database or other external change | Not the bump: report it as a base-branch failure. |
    | Cause unclear | Open an issue with the log excerpt. Assign it, and wait for the next patch release. |
 
+   An `ignore` or a pin recommended here is a version cap: give it a record and
+   a revalidation date ([version-caps.md](version-caps.md)).
+
    Put the cause, the evidence (log line, run URL) and the recommendation in
    Template E. If several causes fit, say which one the evidence favours.

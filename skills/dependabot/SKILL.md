@@ -1,8 +1,8 @@
 ---
 name: dependabot
-description: "Run the daily Dependabot check on your assigned PRs. Classify each bump by SemVer, treating 0.x minor bumps as major. Require green CI and a clean rebase. Run local review checks: lockfile, package usage, what CI ran. Post a formal GitHub review, not a plain comment. Approve and merge patch and minor bumps. Hold major bumps for a human, and merge them only when the user's invocation explicitly authorizes majors. Merge, watch the base branch, and revert through a PR if it goes red. Use for the daily dependency check, or to review, triage, update or clear Dependabot PRs, including an explicit \"update majors\" request."
+description: "Review and merge Dependabot PRs: classify each bump by SemVer (0.x minors are major), catch downgrades, require green CI and a clean rebase, post formal reviews, merge safe bumps (majors only when explicitly authorized) and revert if the base branch goes red. Also handles bumps that cannot merge as is: adapt the code, cap the version with a revalidation date, or plan a rewrite. Use for Dependabot or dependency-update PRs, the daily dependency check, \"update majors\", or to revalidate version caps, pins and ignore rules."
 compatibility: Requires the gh CLI authenticated with read, pull-request-review, and merge access to the target repository, plus Python 3.9+ for scripts/classify_bump.py. The Step 5a review checks also need git, a local clone of the target repository, and that ecosystem's toolchain (for example uv or npm); without them, the local checks are recorded as not run.
-allowed-tools: Bash(gh pr *) Bash(gh run *) Bash(gh repo view*) Bash(gh api*) Bash(git *) Bash(uv *) Bash(npm view*) Bash(npm explain*) Bash(npm ls*) Bash(curl -s https://pypi.org/*)
+allowed-tools: Bash(gh pr *) Bash(gh issue *) Bash(gh run *) Bash(gh repo view*) Bash(gh api*) Bash(git *) Bash(uv *) Bash(npm view*) Bash(npm explain*) Bash(npm ls*) Bash(curl -s https://pypi.org/*)
 ---
 
 # Dependabot daily check
@@ -16,9 +16,12 @@ repository's allowed strategy (Step 0, Step 8), and the resulting
 base-branch run is watched to a
 conclusion. With no blocker (Step 7) it runs end to end without pausing for
 a go-ahead. This skill only ever identifies, reviews, merges, and — when a
-merge turns the base branch red — reverts that merge through a PR (Step 9):
+merge turns the base branch red — reverts that merge through a PR (Step 9),
+and closes a downgrade PR that the base branch has proven unnecessary (Step 6):
 never edit source, test, or config files to chase a green build — investigate
-and report the finding instead (Step 5).
+and report the finding instead (Step 5). Adapting code or capping a version
+is a separate PR, made only when the user asks
+([references/version-caps.md](references/version-caps.md)).
 
 If invoked with a repo (`owner/name`) or a PR number, use it as the target.
 Otherwise default to the current directory's repo (`gh repo view --json
@@ -27,6 +30,19 @@ nameWithOwner`).
 ## Steps
 
 ### 0. Detect the project policy and the invocation
+
+**Run the current skill.** Only when this skill's directory is in a checkout
+of `pkuppens/skills` (`git -C <skill-dir> remote get-url origin`), compare it
+with the default branch:
+
+```bash
+git -C <skill-dir> fetch -q origin && git -C <skill-dir> status -sb
+git -C <skill-dir> diff --quiet origin/main -- . || echo STALE
+```
+
+On `STALE` with a clean `main` checkout: `git -C <skill-dir> pull --ff-only`,
+then read this file again. On any other branch or with local changes: say
+that the copy differs from `main`, and continue.
 
 Once per repository, before Step 1: read the allowed merge methods, the
 required CI check, and the project's dependency policy. Project rules only make
@@ -54,12 +70,12 @@ three, since each fails in a different environment:
 Title prefixes (`chore(deps`, `chore(deps-dev`, `build(deps`) are a last
 resort: humans use them too, so they confirm nothing on their own.
 
-Dependabot does not assign anyone itself. An empty result usually means
-assignment was never configured, not that there is nothing to do — say so
-plainly and point at `assignees:` in `.github/dependabot.yml` (or whatever
-automation the repo uses) rather than silently widening the search. Only
-fall back to every open Dependabot PR (drop `--assignee @me`) when the user
-asks for that, and report which set you actually used.
+Dependabot does not assign anyone itself. Also list the open Dependabot PRs
+with no assignee (`gh pr list ... --search "no:assignee author:app/dependabot"`).
+In a repo the user owns, assign them (`gh pr edit <n> --add-assignee @me`), so
+responsibility is recorded, and report that `assignees:` in
+`.github/dependabot.yml` would do this at the source. In any other repo, list
+them and ask. PRs assigned to someone else stay out of scope.
 
 **Done when:** the PRs in scope are listed with the signal that identified
 each one, and anything excluded is named with its reason — a user-named PR
@@ -97,9 +113,11 @@ minor, not a downgrade. It prints a per-package severity, an `OVERALL:`
 `GATE:` verdict of `AUTO` or `HOLD` applying the rule below, and any
 `WARN:` lines.
 
-Always pass `--body` on a group PR: lock-only updates are missing from the
-diff. Read every `WARN:` line, and hold on a count mismatch or a `conflict`
-row. When it prints `NO_VERSION_CHANGES_FOUND`, parse the title by hand and
+Always pass `--body`: lock-only updates can be missing from the diff, and the
+body is the cross-check on direction. A title can claim an upgrade while
+`uv.lock` goes down (a stale manifest); the diff wins and the PR holds. Read
+every `WARN:` line, and hold on a count mismatch or a `conflict` row. When it
+prints `NO_VERSION_CHANGES_FOUND`, parse the title by hand and
 treat an unpinnable pair as `unclassifiable` (holds). Why, and the details:
 [references/classifier-notes.md](references/classifier-notes.md).
 
@@ -219,9 +237,9 @@ holds the PR:
 | HOLD — major, **not** authorized, a major is direct or its parent has a major bump, or its cooldown is not met | green | clean | **Comment**, hold (Template B, major variant; cooldown variant names the date it matures) with the evidence from [references/major-bumps.md](references/major-bumps.md) (M1–M4, R1–R6) as advice for the human. Never approve or merge. The human decides |
 | HOLD — major, **authorized** by the invocation (Step 0) | green | clean | **Approve + merge** (Template A, major variant) if no Step 5a check holds (R1, R2). The authorization replaces the M1–M4 conditions, but run and report them anyway. Docker, runtime, calver and project-policy tool-dependency bumps are covered only when the invocation names them |
 | HOLD — major | red, pending, none, or not clean | any | **Comment**, hold (Template B, or C/D for the CI or rebase cause) — a major (or a single-level non-Action version) needs green CI and a clean rebase before it can be considered at all |
-| HOLD — downgrade | any | any | **Comment**, hold (Template B) — a version going backwards is never an expected Dependabot bump |
+| HOLD — downgrade, or a `conflict` where the diff goes down | any | any | Never merge. **Comment + close** when [the newer version is proven on the base branch](references/classifier-notes.md#downgrade-prs); otherwise **Comment**, hold (Template B) |
 | HOLD — unchanged | any | any | **Comment**, hold (Template B) — nothing effective to approve |
-| HOLD — conflict | any | any | **Comment**, hold (Template B) — the manifest diff and the PR body disagree about a version, so the real change is unclear |
+| HOLD — conflict, no version going down | any | any | **Comment**, hold (Template B) — the manifest diff and the PR body disagree about a version, so the real change is unclear |
 | HOLD — unclassifiable | any | any | **Comment**, hold (Template B) |
 | AUTO with a count-mismatch `WARN:` | any | any | **Comment**, hold (Template B) — the package list in an approval would be incomplete |
 | any | red or none | any | **Comment** with the Step 5 finding (Template C) |
@@ -230,6 +248,14 @@ Every severity `classify_bump.py` can emit has a row here; if you extend the
 classifier, extend this table in the same change.
 
 Templates: [references/review-templates.md](references/review-templates.md).
+
+A hold is not the end. When a bump cannot merge as is (red CI from the new
+version, a breaking change the project uses, no coverage), add one
+recommended way forward to the comment: **adapt** the code in a small change,
+**cap** the version with a revalidation date, or **plan a rewrite** when the
+new version is worth it. Choose with
+[references/version-caps.md](references/version-caps.md). Recommend only;
+apply it when the user asks.
 
 ### 7. Show the plan, then proceed unless something blocks
 
@@ -345,7 +371,24 @@ its CI is green. Then analyse why it failed and post Template E, with a
 recommendation, on the original PR. The full procedure, commands included, is
 in [references/revert-procedure.md](references/revert-procedure.md).
 
-### 10. Report
+### 10. Revalidate version caps
+
+A cap is a debt with a date. Every run, also when there are no PRs (an
+`ignore` rule stops the PRs that would remind you):
+
+1. List caps: `ignore` entries in `.github/dependabot.yml`, upper bounds that
+   someone added in manifests, and `gh issue list --label dependency-cap`.
+2. Report caps with no record (no issue, no date).
+3. Revalidate the due ones: date passed, advisory on the capped version, or
+   the blocker is fixed upstream.
+
+Commands, record format and outcomes:
+[references/version-caps.md](references/version-caps.md#revalidate).
+
+**Done when:** every cap is listed as not due, revalidated (lift / renew /
+escalate, with evidence), or unrecorded.
+
+### 11. Report
 
 **You are the first contact.** A merge by this skill is yours: it is authored
 by you and the review is under your login. When anything goes wrong (a red
@@ -355,21 +398,16 @@ can refine the skill from it.
 
 Summarize: how many approved and merged, how many approved but left unmerged
 (and why), how many held (and which gate or review check held them), how many needed CI
-investigation (and the finding), the post-merge base-branch status, and any
-revert PR with its state. Link each PR.
+investigation (and the finding), the post-merge base-branch status, any
+revert PR with its state, and the caps that are due or unrecorded. Link each PR.
 
 ## Notes
 
-A Claude Code-specific variant of this skill, kept locally at
-`~/.claude/skills/dependabot/` and not part of this portable copy, layers
-`disable-model-invocation: true` (only fires on deliberate `/dependabot`,
-never auto-invoked), `disallowed-tools: Edit Write NotebookEdit` (a
-tool-level guardrail backing up the "never edit files" instruction above),
-and named `repo`/`pr_number` arguments on top. Those fields aren't part of
-the Agent Skills spec this repo's `skills-ref` validates, so they can't
-travel with the portable copy — this copy relies on Step 7's blocker list
-and the body's instructions for the same safety properties on every host
-(Cursor, Codex, Claude).
+Other skills may invoke this one; do not copy its procedure elsewhere. It
+needs no host-specific frontmatter, so link the folder itself instead of
+keeping a generated overlay. The safety properties live in the body: the
+Step 7 blockers, explicit authorization for majors, and no file edits unless
+the user asks for a follow-up PR.
 
 ## Examples
 
@@ -388,8 +426,10 @@ run. A rule with no row is a hypothesis, not policy.
 | Revert path | rehearsed in scratch clones only, [#52](https://github.com/pkuppens/skills/pull/52), [#92](https://github.com/pkuppens/skills/issues/92) | range revert, newest first, restores the files | The git mechanics work. A real red base run has not happened, so the analyse-and-recommend step is unproven. |
 | Cooldown by severity, dry run of the classifier only | [babblr #373](https://github.com/pkuppens/babblr/pull/373) (jest-dom 8.0.0 plus minors and patches) | expected: review advice, not a hold | Major old enough, minors too young: the worst package decides, and a young minor gets review advice. No comment was posted from the new templates yet. |
 | Merge author refused | [sir-read-a-lot #78](https://github.com/pkuppens/sir-read-a-lot/pull/78) (typescript 5.9.3 to 6.0.3) | `<id>+<login>` noreply refused with `Invalid email address`; merged as `dependabot[bot]` | An account that set up a private email before 2017-07-18 can have only the `<login>@` noreply form: derive the address from your own commits ([#111](https://github.com/pkuppens/skills/issues/111)). The derive-and-retry loop is not yet exercised on a real PR. |
+| Downgrade behind an upgrade title | sir-read-a-lot [#57](https://github.com/pkuppens/sir-read-a-lot/pull/57), [#60](https://github.com/pkuppens/sir-read-a-lot/pull/60), [#61](https://github.com/pkuppens/sir-read-a-lot/pull/61), classifier run on the closed PRs | `conflict`, HOLD | Read every Python file in the diff; any decrease holds ([#110](https://github.com/pkuppens/skills/issues/110)). |
 
 The review checks (Step 5a) and the major path ran by hand, not yet end to
 end through the skill ([#90](https://github.com/pkuppens/skills/issues/90)).
 Treat both as experimental. Step 0 and the authorized-major path
 ([#101](https://github.com/pkuppens/skills/issues/101)) have not run on a real PR.
+Version caps and revalidation (Step 10) have not run on a real repo.

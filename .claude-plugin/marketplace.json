@@ -126,7 +126,7 @@
     {
       "name": "dependabot",
       "source": "./",
-      "description": "Run the daily Dependabot check — find the open Dependabot PRs assigned to you (by bot author, dependencies label, or dependabot/** branch), classify each version bump as patch/minor/major from the diff rather than the title, require green CI and a clean no-conflict rebase, run local review checks (lockfile, package usage, what CI actually ran, the affected tests), post a formal GitHub review (not a plain comment) approving only same-major increases, rebase-merge those without waiting for a go-ahead unless something blocks, then babysit the base branch run afterwards and revert the responsible merge through a PR if it goes red. Use when the user wants their daily or routine dependency check, or wants to review, triage, clear out, or work through Dependabot PRs, dependency-update PRs, or version-bump PRs.",
+      "description": "Review and merge Dependabot PRs: classify each bump by SemVer (0.x minors are major), catch downgrades, require green CI and a clean rebase, post formal reviews, merge safe bumps (majors only when explicitly authorized) and revert if the base branch goes red. Also handles bumps that cannot merge as is: adapt the code, cap the version with a revalidation date, or plan a rewrite. Use for Dependabot or dependency-update PRs, the daily dependency check, \"update majors\", or to revalidate version caps, pins and ignore rules.",
       "skills": [
         "./skills/dependabot"
       ],
