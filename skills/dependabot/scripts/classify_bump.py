@@ -17,8 +17,7 @@ a bump is auto-mergeable only when the major component is unchanged AND
 the new version is an overall semver increase. Everything else -- major
 bumps, any decrease, an unparseable pair -- is HOLD, for a human.
 
-Only reads `package.json` hunks — `package-lock.json` (and similar lock
-files) record each resolved dependency's version under a bare "version"
+For npm it reads only `package.json` hunks — `package-lock.json` records each resolved dependency's version under a bare "version"
 key with no package name on that line, which would otherwise produce noisy,
 mislabeled duplicate entries for every transitive dependency the lockfile
 also bumped.
@@ -31,6 +30,13 @@ so the package goes unreported. Pass `--body <file>` with the PR body
 own authoritative "Updates `pkg` from X to Y" lines — this recovers the
 lock-only bumps without parsing the lock file, and flags any disagreement
 between the two sources rather than silently preferring one.
+
+For uv and pip it reads `uv.lock`, `pyproject.toml` and `requirements*.txt`
+hunks, file by file. A stale manifest can make a PR title claim an upgrade
+while another file in the same diff lowers the live version
+(pkuppens/sir-read-a-lot#60: title 1.0.0 -> 1.2.2, uv.lock 1.2.4 -> 1.2.2).
+Any decrease in the diff wins: it reports "downgrade", or "conflict" when the
+PR body claims something else.
 
 Usage:
     gh pr diff 109 | python classify_bump.py
@@ -70,10 +76,15 @@ BODY_TABLE_ROW = re.compile(
     r'^\|\s*(?:\[([^\]]+)\]\([^)]*\)|([^|\s]+))\s*\|\s*`([0-9][^`]*)`\s*\|\s*`([0-9][^`]*)`\s*\|',
     re.M,
 )
+# A single-package PR body has no "Updates" line, only
+# "Bumps [pkg](url) from X to Y."
+BODY_BUMPS_LINE = re.compile(
+    r'^Bumps\s+(?:\[([^\]]+)\]\([^)]*\)|`?([^\s`\[]+)`?)\s+from\s+([0-9]\S*)\s+to\s+([0-9]\S*)', re.M
+)
 # The "with N updates" claim in a group PR's opening sentence.
 BODY_GROUP_COUNT = re.compile(r'with\s+(\d+)\s+updates?')
 
-SEVERITY_ORDER = {"major": 4, "minor": 3, "tag": 2, "patch": 1, "unchanged": 0, "downgrade": -1}
+SEVERITY_ORDER = {"downgrade": 5, "major": 4, "minor": 3, "tag": 2, "patch": 1, "unchanged": 0}
 
 # The only severities that may be approved and merged without a human
 # looking (patch, minor, and the GitHub-Actions-only "tag"). Keep this in sync with the decision table in SKILL.md -- every
@@ -170,6 +181,8 @@ def gate(severity: str) -> tuple[str, str]:
         return "HOLD", "version decreases -- never an expected dependabot bump"
     if severity == "unchanged":
         return "HOLD", "no effective version change -- nothing to approve"
+    if severity == "conflict":
+        return "HOLD", "the diff and the PR body disagree about the change"
     return "HOLD", f"unclassifiable severity {severity!r}"
 
 
@@ -281,6 +294,77 @@ def parse_diff(text: str) -> dict[str, tuple[str, str]]:
     return found
 
 
+# `name==1.2` / `"name[extra]>=1.2",` in pyproject.toml or requirements*.txt.
+PY_REQUIREMENT = re.compile(
+    r'^\s*"?([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(?:\[[^\]]*\])?\s*(==|>=|~=)\s*([0-9][^\s,;"\']*)'
+)
+TOML_NAME = re.compile(r'^name = "([^"]+)"')
+TOML_VERSION = re.compile(r'^version = "([^"]+)"')
+# Which file's numbers to report: the resolved version beats a pin, a pin beats a floor.
+PY_RANK = {"lock": 0, "==": 1, "~=": 2, ">=": 2}
+
+
+def parse_python(text: str) -> dict[str, tuple[str, str, str]]:
+    """Extract {package: (old, new, source)} from uv/pip hunks of a unified diff.
+
+    Every file is read on its own, because a stale requirements file and the
+    live lock file can move the same package in opposite directions. If any
+    of them lowers the version, that pair is returned. source is "lock-only"
+    when only uv.lock mentions the package, else "manifest".
+    """
+    seen: dict[str, list[tuple[str, str, str]]] = {}  # name -> (old, new, kind)
+    removed: dict[tuple[str, str], str] = {}
+    kind_of_file, lock_name = "", None
+
+    def pair(name: str, kind: str, sign: str, ver: str) -> None:
+        if sign == "-":
+            removed[(name, kind)] = ver
+        elif (name, kind) in removed:
+            seen.setdefault(name, []).append((removed.pop((name, kind)), ver, kind))
+
+    for line in text.splitlines():
+        header = FILE_HEADER.match(line)
+        if header:
+            base = header.group(1).rsplit("/", 1)[-1]
+            if base == "uv.lock":
+                kind_of_file = "lock"
+            elif base == "pyproject.toml" or (base.startswith("requirements") and base.endswith(".txt")):
+                kind_of_file = "manifest"
+            else:
+                kind_of_file = ""
+            removed.clear()
+            lock_name = None
+            continue
+        if line.startswith("@@"):
+            removed.clear()
+            lock_name = None
+            continue
+        if not kind_of_file or not line or line[0] not in " +-":
+            continue
+        sign, body = line[0], line[1:]
+        if kind_of_file == "lock":
+            if body.startswith("[[package]]"):
+                lock_name = None
+            name = TOML_NAME.match(body)
+            if name:
+                lock_name = norm_name(name.group(1))
+            ver = TOML_VERSION.match(body)
+            if ver and lock_name and sign != " ":
+                pair(lock_name, "lock", sign, ver.group(1))
+        elif sign != " ":
+            req = PY_REQUIREMENT.match(body)
+            if req:
+                pair(norm_name(req.group(1)), req.group(2), sign, req.group(3))
+
+    found: dict[str, tuple[str, str, str]] = {}
+    for name, pairs in seen.items():
+        down = [p for p in pairs if parse_version(p[1]) < parse_version(p[0])]
+        old, new, _ = min(down or pairs, key=lambda p: PY_RANK[p[2]])
+        source = "lock-only" if all(p[2] == "lock" for p in pairs) else "manifest"
+        found[name] = (old, new, source)
+    return found
+
+
 def parse_actions(text: str) -> dict[str, tuple[str, str]]:
     """Extract {action: (old, new)} from `uses:` lines in workflow files of a diff."""
     removed: dict[str, str] = {}
@@ -307,9 +391,14 @@ def parse_actions(text: str) -> dict[str, tuple[str, str]]:
 
 def parse_body(text: str) -> tuple[dict[str, tuple[str, str]], int | None]:
     """Extract {package: (old, new)} and the claimed update count from a PR body."""
-    found = {(m.group(1) or m.group(2)): (m.group(3), m.group(4)) for m in BODY_TABLE_ROW.finditer(text)}
+    found = {
+        (m.group(1) or m.group(2)): (m.group(3).rstrip("."), m.group(4).rstrip("."))
+        for m in BODY_BUMPS_LINE.finditer(text)
+    }
+    found.update({(m.group(1) or m.group(2)): (m.group(3), m.group(4)) for m in BODY_TABLE_ROW.finditer(text)})
     found.update({m.group(1): (m.group(2), m.group(3)) for m in BODY_UPDATE_LINE.finditer(text)})
-    claim = BODY_GROUP_COUNT.search(text)
+    # Only the opening text: quoted release notes further down have their own "with N updates".
+    claim = BODY_GROUP_COUNT.search(text.split("<details>")[0])
     return found, int(claim.group(1)) if claim else None
 
 
@@ -317,6 +406,7 @@ def reconcile(
     diff_pkgs: dict[str, tuple[str, str]],
     body_pkgs: dict[str, tuple[str, str]],
     actions: frozenset[str] = frozenset(),
+    python: dict[str, tuple[str, str, str]] | None = None,
 ) -> tuple[list[tuple[str, str, str, str, str]], list[str]]:
     """Merge diff and body findings into one package list, plus any warnings.
 
@@ -330,7 +420,27 @@ def reconcile(
     rows: list[tuple[str, str, str, str, str]] = []
     warnings: list[str] = []
 
-    for pkg in sorted(set(diff_pkgs) | set(body_pkgs)):
+    # PyPI treats `Foo_bar` and `foo-bar` as one package: key them as the body writes them.
+    body_names = {norm_name(n): n for n in body_pkgs}
+    python = {body_names.get(n, n): v for n, v in (python or {}).items()}
+
+    for pkg in sorted(set(diff_pkgs) | set(body_pkgs) | set(python)):
+        if pkg in python:
+            old, new, source = python[pkg]
+            severity = classify_versions(old, new)
+            claim = body_pkgs.get(pkg)
+            # The old side may differ between a floor and a resolved version, so
+            # compare targets and direction, not the whole pair.
+            if claim and (parse_version(claim[1]) != parse_version(new)
+                          or (severity == "downgrade") != (classify_versions(*claim) == "downgrade")):
+                warnings.append(
+                    f"{pkg}: the diff says {old} -> {new} but PR body says {claim[0]} -> {claim[1]} -- sources disagree"
+                )
+                severity = "conflict"
+            elif claim and severity != "downgrade":
+                severity = max(severity, classify_versions(*claim), key=SEVERITY_ORDER.__getitem__)
+            rows.append((pkg, old, new, severity, source))
+            continue
         in_diff, in_body = diff_pkgs.get(pkg), body_pkgs.get(pkg)
         if in_diff and in_body and in_diff != in_body:
             warnings.append(
@@ -522,7 +632,49 @@ def self_test() -> int:
     failures += not grp_ok
     print(f"{'PASS' if grp_ok else 'FAIL'} cooldown: the worst package decides for a group")
 
-    total = len(cases) + len(recon_checks) + 5 + len(use_checks) + len(cool) + 1
+    # Downgrade presented as an upgrade (sir-read-a-lot#60 shape).
+    diff = chr(10).join([
+        "+++ b/backend/pyproject.toml",
+        "@@ -11,7 +11,7 @@ dependencies = [",
+        '-    "python-dotenv==1.2.4",',
+        '+    "python-dotenv==1.2.2",',
+        "+++ b/backend/requirements.txt",
+        "@@ -5,5 +5,5 @@",
+        "-python-dotenv==1.0.0",
+        "+python-dotenv==1.2.2",
+        "+++ b/backend/uv.lock",
+        "@@ -900,7 +900,7 @@",
+        " [[package]]",
+        ' name = "python-dotenv"',
+        '-version = "1.2.4"',
+        '+version = "1.2.2"',
+    ])
+    claim = parse_body("Bumps [python-dotenv](https://example.invalid) from 1.0.0 to 1.2.2.")[0]
+    rows, _ = reconcile({}, claim, python=parse_python(diff))
+    lock_only = chr(10).join([
+        "+++ b/uv.lock", "@@ -1,3 +1,3 @@", ' name = "urllib3"', '-version = "2.6.3"', '+version = "2.8.0"',
+    ])
+    lock_rows, lock_warn = reconcile({}, {"urllib3": ("2.6.3", "2.8.0")}, python=parse_python(lock_only))
+    floor = chr(10).join([
+        "+++ b/pyproject.toml", '-    "My_Pkg>=2.31",', '+    "My_Pkg>=2.32.3",',
+        "+++ b/uv.lock", ' name = "my-pkg"', '-version = "2.32.1"', '+version = "2.32.3"',
+    ])
+    floor_rows, floor_warn = reconcile({}, {"my_pkg": ("2.32.1", "2.32.3")}, python=parse_python(floor))
+    group, _ = reconcile({"a": ("1.2.0", "1.3.0"), "b": ("2.0.0", "1.9.0")}, {})
+    py_checks = [
+        ("single-PR body 'Bumps' line is read", claim == {"python-dotenv": ("1.0.0", "1.2.2")}),
+        ("title up, diff down is a conflict", [r[3] for r in rows] == ["conflict"]),
+        ("that conflict gates to HOLD", gate(rows[0][3])[0] == "HOLD"),
+        ("downgrade without a body still holds", reconcile({}, {}, python=parse_python(diff))[0][0][3] == "downgrade"),
+        ("lock-only uv bump is found", [(r[3], r[4]) for r in lock_rows] == [("minor", "lock-only")] and not lock_warn),
+        ("floor and lock agree, names normalised", [r[3] for r in floor_rows] == ["patch"] and not floor_warn),
+        ("a downgrade outranks a minor in a group", max(group, key=lambda r: SEVERITY_ORDER[r[3]])[3] == "downgrade"),
+    ]
+    for label, ok in py_checks:
+        failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'} python: {label}")
+
+    total = len(cases) + len(recon_checks) + 5 + len(use_checks) + len(cool) + 1 + len(py_checks)
     print(f"\n{total} checks, {failures} failure(s)")
     return 1 if failures else 0
 
@@ -560,19 +712,20 @@ def main() -> None:
     text = open(args[0], encoding="utf-8").read() if args else sys.stdin.read()
     action_pkgs = parse_actions(text)
     diff_pkgs = {**parse_diff(text), **action_pkgs}
+    python_pkgs = parse_python(text)
 
     body_pkgs: dict[str, tuple[str, str]] = {}
     claimed: int | None = None
     if body_path:
         body_pkgs, claimed = parse_body(open(body_path, encoding="utf-8").read())
 
-    if not diff_pkgs and not body_pkgs:
+    if not diff_pkgs and not body_pkgs and not python_pkgs:
         print("NO_VERSION_CHANGES_FOUND")
         print("Neither the manifest diff nor the PR body yielded a version pair --", file=sys.stderr)
         print("fall back to parsing the PR title's 'from X to Y' wording by hand.", file=sys.stderr)
         return
 
-    rows, warnings = reconcile(diff_pkgs, body_pkgs, frozenset(action_pkgs))
+    rows, warnings = reconcile(diff_pkgs, body_pkgs, frozenset(action_pkgs), python_pkgs)
     overall = max(rows, key=lambda r: SEVERITY_ORDER.get(r[3], 99))[3]
 
     uses = {r[0]: use_of(r[0], r[4], names, r[0] in action_pkgs) for r in rows}
@@ -592,7 +745,7 @@ def main() -> None:
             "PR body had no 'Updates `pkg` from X to Y' lines -- reconciliation "
             "contributed nothing, so lock-only bumps may still be missing"
         )
-    if not body_path and len(diff_pkgs) > 1:
+    if not body_path and len(diff_pkgs) + len(python_pkgs) > 1:
         warnings.append(
             "group PR classified from the manifest alone -- pass --body to catch "
             "packages bumped only in the lock file"
