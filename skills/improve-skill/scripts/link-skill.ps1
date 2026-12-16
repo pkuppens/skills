@@ -3,7 +3,8 @@
 .SYNOPSIS  Link or overlay a canonical pkuppens/skills skill into ~/.claude/skills.
 .PARAMETER Name         Skill folder name under <Repo>/skills.
 .PARAMETER Repo         Path to the pkuppens/skills clone.
-.PARAMETER Mode         Junction | Symlink | Overlay | Check
+.PARAMETER Mode         Junction | Symlink | Overlay | Check. Check reports drift between the personal copy and
+                        <Repo>, and between <Repo> and the default branch of origin.
 .PARAMETER TargetRoot   Skills directory to write into (default ~/.claude/skills).
 .PARAMETER OverlayRoot  Where <name>.yaml overlays live (default ~/.claude/skill-overlays).
 #>
@@ -36,13 +37,36 @@ function Build-OverlaySkillMd {
 
 function Resolve-LinkTarget($item) { try { (Resolve-Path -LiteralPath @($item.Target)[0] -ErrorAction Stop).Path } catch { $null } }
 
+# The linked clone can be on any branch, so "matches <Repo>" does not mean "matches what is merged".
+# Returns the drift lines; an empty result means the skill folder equals origin's default branch.
+function Get-OriginDrift {
+    $PSNativeCommandUseErrorActionPreference = $false
+    git -C $src fetch --quiet origin 2>$null
+    if ($LASTEXITCODE) { Write-Warning 'git fetch failed; comparing with the last fetched state' }
+    $ref = git -C $src symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null
+    if (-not $ref) { $ref = 'origin/main' }
+    git -C $src rev-parse --quiet --verify "$ref^{commit}" 2>$null | Out-Null
+    if ($LASTEXITCODE) { return "DRIFT: cannot compare skills/$Name with $ref (not a git checkout, or no such ref)" }
+    $files = @(git -C $src diff --name-only --relative $ref -- .) + @(git -C $src ls-files --others --exclude-standard -- .)
+    if ($files) {
+        $branch = git -C $src branch --show-current
+        if (-not $branch) { $branch = 'detached HEAD' }
+        "DRIFT: skills/$Name differs from $ref (checkout: $branch): $($files -join ', ')"
+    }
+    $script:comparedRef = $ref
+}
+
 if ($Mode -eq 'Check') {
     if (-not (Test-Path $dst)) { Write-Output "DRIFT: $dst does not exist"; exit 1 }
     $item = Get-Item $dst -Force
     if ($item.LinkType -in 'Junction', 'SymbolicLink') {
         $target = Resolve-LinkTarget $item
-        if ($target -eq (Resolve-Path $src).Path) { Write-Output "OK: $dst -> $src ($($item.LinkType))"; exit 0 }
-        Write-Output "DRIFT: $dst points at $(if ($target) { $target } else { 'a missing target' }), not $src"; exit 1
+        if ($target -ne (Resolve-Path $src).Path) {
+            Write-Output "DRIFT: $dst points at $(if ($target) { $target } else { 'a missing target' }), not $src"; exit 1
+        }
+        $drift = Get-OriginDrift
+        if ($drift) { Write-Output $drift; exit 1 }
+        Write-Output "OK: $dst -> $src ($($item.LinkType)), matches $comparedRef"; exit 0
     }
     $bad = 0
     if ((Get-Norm (Join-Path $dst 'SKILL.md')) -ne (Build-OverlaySkillMd)) { Write-Output 'DRIFT: SKILL.md differs from canonical+overlay'; $bad = 1 }
@@ -61,7 +85,9 @@ if ($Mode -eq 'Check') {
     foreach ($e in Get-ChildItem $dst -Force) {
         if ($e.Name -ne 'SKILL.md' -and -not (Test-Path (Join-Path $src $e.Name))) { Write-Output "DRIFT: stale extra entry $($e.Name)"; $bad = 1 }
     }
-    if (-not $bad) { Write-Output "OK: $dst (overlay) matches canonical" }
+    $drift = Get-OriginDrift
+    if ($drift) { Write-Output $drift; $bad = 1 }
+    if (-not $bad) { Write-Output "OK: $dst (overlay) matches canonical and $comparedRef" }
     exit $bad
 }
 
