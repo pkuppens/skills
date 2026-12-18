@@ -19,9 +19,9 @@ pwsh <dir>/skills.main/skills/improve-skill/scripts/link-skill.ps1 -Name dependa
 git -C <dir>/skills.main pull --ff-only   # after each merge
 ```
 
-Use a second clone, not a `git worktree`: git allows a branch in one worktree only, so a `main` worktree would block `git checkout main` in the development clone. To try an unmerged skill, link it to the development clone and link it back afterwards.
+Use a second clone that only ever holds `main`; it is the live skill, and the development clone is free for feature branches. To try an unmerged skill, link it to the development clone and link it back afterwards. This is a stopgap until skills are installed and versioned rather than linked ([#116](https://github.com/pkuppens/skills/issues/116)).
 
-`-Mode Check` fetches and compares the skill folder with `origin`'s default branch. It reports `DRIFT` for a clone that is behind, on another branch, or has local changes to that skill. If the fetch fails, it warns and compares with the last fetched state.
+`-Mode Check` fetches and compares the skill folder with `origin`'s default branch. It reports `DRIFT` (with ahead/behind counts, and whether to pull or push) for a clone that is behind, on another branch, or has local changes to that skill. If the fetch fails, it warns and compares with the last fetched state.
 
 ## Overlay file
 
