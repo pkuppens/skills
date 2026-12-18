@@ -18,8 +18,8 @@ function Publish-File([string]$dir, [string]$path, [string]$text) {
     Invoke-TestGit $dir add -A
     Invoke-TestGit $dir commit -qm "change $path"
 }
-function Assert-Check([string]$label, [int]$code, [string]$pattern, [string]$repo = $dev, [string]$target = $targets) {
-    $out = (pwsh -NoProfile -File $script -Name demo -Repo $repo -Mode Check -TargetRoot $target -OverlayRoot (Join-Path $root 'overlays') 2>&1) -join "`n"
+function Assert-Check([string]$label, [int]$code, [string]$pattern, [string]$repo = $dev, [string]$target = $targets, [string[]]$extra = @()) {
+    $out = (pwsh -NoProfile -File $script @extra -Name demo -Repo $repo -Mode Check -TargetRoot $target -OverlayRoot (Join-Path $root 'overlays') 2>&1) -join "`n"
     if ($LASTEXITCODE -eq $code -and $out -match $pattern) { Write-Host "PASS $label" }
     else { Write-Host "FAIL $label (exit $LASTEXITCODE, expected $code and /$pattern/)`n$out"; $script:failures++ }
 }
@@ -48,24 +48,27 @@ try {
     Assert-Check 'another skill moved on origin' 0 'OK:'
 
     Publish-File $other 'skills/demo/SKILL.md' "---`nname: demo`ndescription: demo`n---`nv2"; Invoke-TestGit $other push -q
-    Assert-Check 'merged upstream, not pulled' 1 'DRIFT:.*origin/main'
+    Assert-Check 'merged upstream, not pulled' 0 'NOTE:.*origin/main.*1 behind.*pull'
+    Assert-Check 'merged upstream, not pulled, strict' 1 'DRIFT:.*origin/main' $dev $targets @('-RequireOrigin')
 
     Invoke-TestGit $dev pull -q --ff-only
     Assert-Check 'merged and pulled' 0 'OK:'
 
     Invoke-TestGit $dev checkout -q -b feature/x
     Publish-File $dev 'skills/demo/SKILL.md' "---`nname: demo`ndescription: demo`n---`nunmerged"
-    Assert-Check 'unmerged feature branch is live' 1 'DRIFT:.*feature/x'
+    Assert-Check 'unmerged feature branch is live' 0 'NOTE:.*feature/x.*1 ahead'
+    Assert-Check 'unmerged feature branch, strict' 1 'DRIFT:.*feature/x' $dev $targets @('-RequireOrigin')
     New-Link $dev $overlayTargets 'Overlay'
-    Assert-Check 'overlay of an unmerged branch' 1 'DRIFT:.*origin/main' $dev $overlayTargets
+    Assert-Check 'overlay of an unmerged branch' 0 'NOTE:.*origin/main' $dev $overlayTargets
+    Assert-Check 'overlay of an unmerged branch, strict' 1 'DRIFT:.*origin/main' $dev $overlayTargets @('-RequireOrigin')
     Invoke-TestGit $dev checkout -q main
 
     Add-Content (Join-Path $dev 'skills/demo/SKILL.md') 'local edit'
-    Assert-Check 'uncommitted edit' 1 'DRIFT:.*SKILL\.md'
+    Assert-Check 'uncommitted edit' 0 'NOTE:.*SKILL\.md'
     Invoke-TestGit $dev checkout -q -- .
 
     Set-Content (Join-Path $dev 'skills/demo/new.md') 'untracked'
-    Assert-Check 'untracked file' 1 'DRIFT:.*new\.md'
+    Assert-Check 'untracked file' 0 'NOTE:.*new\.md'
     Remove-Item (Join-Path $dev 'skills/demo/new.md')
 
     Invoke-TestGit $dev remote set-url origin (Join-Path $root 'gone.git')
@@ -76,7 +79,7 @@ try {
     Set-Content (Join-Path $plain 'skills/demo/SKILL.md') 'x'
     $plainTargets = Join-Path $root 'home-plain/skills'
     New-Link $plain $plainTargets $mode
-    Assert-Check 'not a git checkout' 1 'DRIFT:.*cannot compare' $plain $plainTargets
+    Assert-Check 'not a git checkout' 0 'NOTE:.*cannot compare' $plain $plainTargets
 } finally {
     # Delete the links first so the recursive delete cannot follow one into a source.
     if (Test-Path $root) {
