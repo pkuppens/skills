@@ -51,7 +51,9 @@ function Get-OriginDrift {
     if ($files) {
         $branch = git -C $src branch --show-current
         if (-not $branch) { $branch = 'detached HEAD' }
-        "DRIFT: skills/$Name differs from $ref (checkout: $branch): $($files -join ', ')"
+        $ab = (git -C $src rev-list --left-right --count "HEAD...$ref" -- . 2>$null) -split '\s+'
+        $dir = if ($ab.Count -eq 2) { "; $($ab[1]) behind, $($ab[0]) ahead: " + $(if ($ab[1] -ne '0') { 'git pull --ff-only' } else { 'push or merge' }) } else { '' }
+        "DRIFT: skills/$Name differs from $ref (checkout: $branch$dir): $($files -join ', ')"
     }
     $script:comparedRef = $ref
 }
