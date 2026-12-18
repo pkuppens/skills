@@ -2,11 +2,11 @@
 
 **Status:** Proposed (questions, a recommendation and a spike; nothing is decided)
 **Date:** 2026-12-17
-**Context:** Issues [#110](https://github.com/pkuppens/skills/issues/110) and [#114](https://github.com/pkuppens/skills/issues/114), PRs [#113](https://github.com/pkuppens/skills/pull/113) and [#115](https://github.com/pkuppens/skills/pull/115). Stacked on the #115 branch.
+**Context:** Issues [#110](https://github.com/pkuppens/skills/issues/110) and [#114](https://github.com/pkuppens/skills/issues/114), PRs [#113](https://github.com/pkuppens/skills/pull/113) and [#115](https://github.com/pkuppens/skills/pull/115) (both merged). Spike: [#116](https://github.com/pkuppens/skills/issues/116).
 
 ## Problem
 
-#110 asked for "one copy, always the current one". #113/#115 answered with a **second clone that only holds `main`**, linked into `~/.claude/skills` by a PowerShell junction. That works, but it only moves the problem: the source of truth is still *a git checkout that someone must keep pulled*, and the tooling is Windows-first PowerShell 7.
+#110 asked for "one copy, always the current one". #113/#115 answered with a PowerShell junction into the clone, and `-Mode Check` that reports when the linked skill differs from `origin/main`. A second clone that only holds `main` was tried in review and rejected by the owner as too much to ask (no worktrees either); linking to a feature branch is an explicit, valid choice, so the origin comparison ended as a `NOTE` (`-RequireOrigin` makes it `DRIFT`). That works for one person on Windows, but it only moves the problem: the source of truth is still *a git checkout that someone must keep pulled*, and the tooling is Windows-first PowerShell 7.
 
 What was meant: one **installation** (not a clone) that is the source of truth for the skills a machine uses, updated deliberately, separate from the clone where skills are authored.
 
@@ -21,7 +21,7 @@ Split two roles that #115 mixes:
 | Authoring | the clone you edit skills in | any feature branch |
 | Consumption | what Claude, Cursor and Codex load | released state only |
 
-Today both roles share one folder, so an unmerged branch is live. #115 separates them with a second clone. An installer separates them without a clone to babysit.
+Today both roles share one folder, so an unmerged branch is live; #115 makes that visible with a note, not impossible. An installer separates the roles without a clone to babysit.
 
 ### 2. Can it be done properly and cross-platform?
 
@@ -64,6 +64,10 @@ Yes, and it is circular: the skill that judges updates is itself an update targe
 ### 5. A specialised skill/agent manager?
 
 APM is that manager (manifest, lockfile, hashes, policy, update bots). It fits the "one installation" goal better than the junction. Open risks: project maturity, Windows behaviour, whether a local or private source works for unmerged testing, and the overlay gap above. These are the spike's questions.
+
+## Owner direction (review of #115)
+
+Preferred outcome: a skill manager that detects version updates in the repos that use the skills. That needs release management in this repo, which the owner accepts as professional. Treat it as the leading option in the spike; [#8](https://github.com/pkuppens/skills/issues/8) is the first release step.
 
 ## Proposed next steps
 
