@@ -9,19 +9,11 @@ Goal: `~/.claude/skills/<name>` always reflects the canonical `skills/<name>` in
 | Overlay | real dir; generated `SKILL.md`, junctions for folders, hard links for loose files | nothing special; loose files need the same volume as the clone | the skill needs Claude-only frontmatter the validator rejects |
 | Copy | `Copy-Item -Recurse` (manual; not a script mode) | nothing | last resort; drifts, so check with `diff -rq --strip-trailing-cr` |
 
-## Link to a clone that stays on the default branch
+## Linking to a branch or to main
 
-A link follows whatever its clone has checked out. Linked to the clone you develop in, an unmerged feature branch is the live skill in every project. Keep a second clone that only ever holds `main`, and link to that:
+A link follows whatever its clone has checked out. Linking to a feature branch to try a skill is a valid, explicit choice; after the merge, check out `main` and `git pull --ff-only`.
 
-```powershell
-git clone https://github.com/pkuppens/skills.git <dir>/skills.main
-pwsh <dir>/skills.main/skills/improve-skill/scripts/link-skill.ps1 -Name dependabot -Repo <dir>/skills.main
-git -C <dir>/skills.main pull --ff-only   # after each merge
-```
-
-Use a second clone that only ever holds `main`; it is the live skill, and the development clone is free for feature branches. To try an unmerged skill, link it to the development clone and link it back afterwards. This is a stopgap until skills are installed and versioned rather than linked ([#116](https://github.com/pkuppens/skills/issues/116)).
-
-`-Mode Check` fetches and compares the skill folder with `origin`'s default branch. It reports `DRIFT` (with ahead/behind counts, and whether to pull or push) for a clone that is behind, on another branch, or has local changes to that skill. If the fetch fails, it warns and compares with the last fetched state.
+`-Mode Check` fetches and compares the skill folder with `origin`'s default branch. A difference is a `NOTE` (exit 0) that names the branch, the ahead/behind counts and whether to pull or push, so the deviation is visible and not an error. Pass `-RequireOrigin` to turn the note into `DRIFT` (exit 1), for example in a script that wants the live skill to be the merged one. If the fetch fails, it warns and compares with the last fetched state. A versioned install is tracked in [#116](https://github.com/pkuppens/skills/issues/116).
 
 ## Overlay file
 

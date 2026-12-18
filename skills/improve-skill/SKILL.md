@@ -78,6 +78,6 @@ pwsh <clone>/skills/improve-skill/scripts/link-skill.ps1 -Name dependabot -Repo 
 
 On macOS/Linux, `ln -s <clone>/skills/<name> ~/.claude/skills/<name>` does the Junction job.
 
-`<clone>` here is best a clone that stays on `main`, so unmerged work is never the live skill ([how](references/windows-linking.md#link-to-a-clone-that-stays-on-the-default-branch)).
+A link follows whatever branch `<clone>` has checked out, so linking to a feature branch to try a skill is a valid, explicit choice. `-Mode Check` then prints a `NOTE` with the branch and ahead/behind counts; add `-RequireOrigin` to make that a `DRIFT` failure ([details](references/windows-linking.md#linking-to-a-branch-or-to-main)).
 
-**Done when:** the linked clone is pulled and `-Mode Check` reports no drift, against both the clone and `origin/main`.
+**Done when:** `-Mode Check` reports no drift against the clone, and any `NOTE` about `origin/main` is one you expect (switch back to `main` and pull after the merge).
