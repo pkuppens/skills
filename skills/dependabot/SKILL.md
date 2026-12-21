@@ -301,6 +301,10 @@ gh pr review <number> --repo <repo> --comment  --body "..."  # Template B/C/D
 Never `--request-changes` — the point of Templates B/C/D is to flag for a
 human decision, not block the PR.
 
+**Dry run.** When the invocation asks for verdicts without merging, post
+`--comment` reviews only: never `--approve`, never merge. See
+[references/dry-run.md](references/dry-run.md).
+
 Templates A and B include the Evidence table, and line comments on the lock
 entries are optional. See
 [references/review-templates.md](references/review-templates.md).
