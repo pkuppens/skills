@@ -40,6 +40,9 @@ jobs:
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code
 
+      - name: SKILL_TREE.md and skills/ agree (no missing, stub or unlisted skills)
+        run: python3 scripts/check_skill_tree.py
+
       - name: Validate plugin marketplace manifest
         run: claude plugin validate . --strict
 
