@@ -84,7 +84,7 @@ Worked example with stored output: [`workshops/legacy-refactor/`](../workshops/l
 |-------|------|---------|
 | tech-stack-recommender | [tech-stack-recommender/SKILL.md](tech-stack-recommender/SKILL.md) | Recommend tech stacks based on project requirements/constraints |
 | architecture-pattern-selector | [architecture-pattern-selector/SKILL.md](architecture-pattern-selector/SKILL.md) | Select architecture patterns (monolith, microservices, modular monolith, serverless) |
-| architecture-retrofit | [architecture-retrofit/SKILL.md](architecture-retrofit/SKILL.md) | Reverse engineer an as-is architecture baseline from code when none exists; evidence-tagged, re-runnable |
+| architecture-retrofit | [architecture-retrofit/SKILL.md](architecture-retrofit/SKILL.md) | Reverse engineer an as-is architecture baseline from code when docs are missing or stale; evidence-tagged, re-runnable |
 | architecture-drift | [architecture-drift/SKILL.md](architecture-drift/SKILL.md) | Check the documented architecture against the code and turn dependency rules into executable checks |
 | scalability-advisor | [scalability-advisor/SKILL.md](scalability-advisor/SKILL.md) | Scale guidance across 0-1 to 10M+ users with architecture recommendations per stage |
 | cost-estimator | [cost-estimator/SKILL.md](cost-estimator/SKILL.md) | TCO and budget projections for technology decisions |
