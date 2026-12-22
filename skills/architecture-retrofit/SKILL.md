@@ -2,7 +2,7 @@
 name: architecture-retrofit
 description: >
   Reverse engineer an as-is architecture baseline from the code of a repository
-  that has no architecture documentation. Builds the component inventory and
+  whose architecture documentation is missing or stale. Builds the component inventory and
   dependency graph from re-runnable evidence, tags every claim Observed,
   Assumed or Unknown, and writes a small docs/architecture/ baseline. Use when
   asked what the architecture of an existing code base is, to retrofit or
@@ -33,7 +33,7 @@ for this library.
 3. **Code beats docs.** When the README and the code disagree, record both and
    state the code's version as the baseline.
 4. **Unknowns become open issues,** not questions mid-run. Each gets 2-4
-   options. Keep them in `docs/architecture/open-issues.md`.
+   options. Keep them in the open-issues file (step 5).
 5. **Say what you cannot see.** Static analysis misses dynamic dispatch,
    reflection, dependency injection by config, plugin registries, and
    string-built imports. List which of these this repo uses.
@@ -55,6 +55,11 @@ Read `README*`, manifests (`pyproject.toml`, `package.json`, `*.csproj`,
 (`main.py`, `app.py`, `index.ts`, `Program.cs`, `__main__`). Write the system's
 purpose in one sentence and mark it Observed or Assumed.
 
+**Inventory existing docs** (`docs/**`, ADRs, `CLAUDE.md`). Treat every
+statement in them as a claim to verify, and list the stale ones. **Harvest the
+stated rules** ("routes go through services") and check each against the import
+graph in step 3; keeping them true is [architecture-drift](../architecture-drift/SKILL.md).
+
 ### 2. Choose the architecture unit
 
 Pick the unit that the repo really uses, and **say which one and why**. Default
@@ -75,8 +80,19 @@ Run these and keep the output. Put the commands in the baseline so the next
 run repeats them.
 
 - **Import graph.** Python: `python scripts/py_import_graph.py <src_root> 1`
-  (this skill ships it; static, absolute imports only). TypeScript:
-  `npx madge --extensions ts,tsx --json <src>` or `npx dependency-cruiser`.
+  (this skill ships it; static, absolute imports only). It splits edges into
+  runtime, local and type-only, lists cycles, and counts the relative imports it
+  skipped (put that count under **Cannot see**). TypeScript:
+  `npx madge --extensions ts,tsx --ts-config tsconfig.json --exclude '^(\.next|node_modules)' --json <src>`
+  (add `--circular` for cycles) or `npx dependency-cruiser`. Roll madge's file
+  graph up to units by piping the `--json` output into:
+
+  ```bash
+  python -c 'import sys,json,collections
+  c=collections.Counter((f.split("/")[0],d.split("/")[0]) for f,ds in json.load(sys.stdin).items() for d in ds)
+  [print(f"{a} -> {b}  x{n}") for (a,b),n in sorted(c.items()) if a!=b]'
+  ```
+
   Other stacks: `rg` for the import or `using` keyword, grouped by unit, and
   say that it is a text search with no soundness (see
   [call-site-exhaustiveness](../call-site-exhaustiveness/SKILL.md)).
@@ -89,7 +105,10 @@ run repeats them.
 
 ### 4. Write the baseline
 
-Create or update, with small additive diffs:
+Create or update, with small additive diffs. Where the repo already has
+architecture docs, follow their naming and numbering: append to the existing
+open-issues file (say `99-open-issues.md`) and link the baseline from the
+existing index instead of adding a second set. Otherwise:
 
 ```text
 docs/architecture/
@@ -104,7 +123,13 @@ commands that produced it; and a **Cannot see** section (rule 5). Cite
 evidence as "Observed from `path/file.py:123`" or "Observed from
 `py_import_graph.py` at `<sha>`".
 
-### 5. Report
+### 5. Raise findings, do not fix them
+
+The default is to change no code. File one issue per finding, with its evidence
+and checkable acceptance criteria, and one task for the baseline itself. Search
+for an existing issue first. Fix code only when the user asks.
+
+### 6. Report
 
 Return: purpose, unit chosen, the component table, the **three findings that
 matter most** (cycles, layer skips, units with no tests and high churn,
