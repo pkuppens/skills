@@ -1,5 +1,5 @@
 #requires -Version 7
-# Tests for link-skill.ps1 -Mode Check. Uses throwaway repositories under the temp directory;
+# Tests for link-skill.ps1 -Mode Check and -All. Uses throwaway repositories under the temp directory;
 # nothing in ~/.claude is touched. Run: pwsh skills/improve-skill/tests/test-link-skill.ps1
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -70,6 +70,56 @@ try {
     Set-Content (Join-Path $dev 'skills/demo/new.md') 'untracked'
     Assert-Check 'untracked file' 0 'NOTE:.*new\.md'
     Remove-Item (Join-Path $dev 'skills/demo/new.md')
+
+    # -All: two linked skills, one overlay, plus entries that are not from this repository.
+    $allTargets = Join-Path $root 'home-all/skills'; $overlays = Join-Path $root 'overlays'
+    Invoke-TestGit $dev pull -q --ff-only
+    $clone = Join-Path $root 'main-only'; git clone -q $origin $clone
+    $foreign = Join-Path $root 'foreign'
+    git init -q -b main $foreign
+    Publish-File $foreign 'skills/alien/SKILL.md' 'x'
+    Invoke-TestGit $foreign remote add origin https://example.invalid/foreign.git
+    New-Link $dev $allTargets $mode
+    New-Item -ItemType $mode -Path (Join-Path $allTargets 'unrelated') -Target (Join-Path $dev 'skills/unrelated') | Out-Null
+    New-Item -ItemType $mode -Path (Join-Path $allTargets 'alien') -Target (Join-Path $foreign 'skills/alien') | Out-Null
+    New-Item -ItemType Directory (Join-Path $allTargets 'copy') | Out-Null
+    function Invoke-All([string]$repo, [string]$allMode, [string[]]$extra = @()) {
+        (pwsh -NoProfile -File $script @extra -All -Repo $repo -Mode $allMode -TargetRoot $allTargets -OverlayRoot $overlays 2>&1) -join "`n"
+    }
+    function Assert-That([string]$label, [bool]$ok, [string]$detail) {
+        if ($ok) { Write-Host "PASS $label" } else { Write-Host "FAIL $label`n$detail"; $script:failures++ }
+    }
+
+    $trace = Join-Path $root 'trace.log'
+    $env:GIT_TRACE = $trace
+    $out = Invoke-All $dev 'Check' @('-RequireOrigin')
+    $code = $LASTEXITCODE
+    $env:GIT_TRACE = $null
+    Assert-That '-All check, in sync' ($code -eq 0 -and $out -match '2 skill\(s\)' -and $out -notmatch 'alien|copy') $out
+    $fetches = @(Select-String -Path $trace -Pattern 'built-in: git fetch').Count
+    Assert-That '-All fetches once' ($fetches -eq 1) "$fetches fetches"
+
+    Publish-File $other 'skills/unrelated/SKILL.md' 'v3'; Invoke-TestGit $other push -q
+    $out = Invoke-All $dev 'Check' @('-RequireOrigin')
+    Assert-That '-All check, one skill behind origin' ($LASTEXITCODE -eq 1 -and $out -match 'DRIFT:.*unrelated' -and $out -match 'OK:.*demo') $out
+
+    $out = Invoke-All $clone 'Check'
+    Assert-That '-All check, links point at another clone' ($LASTEXITCODE -eq 1 -and $out -match 'DRIFT:.*demo.*points at') $out
+
+    Invoke-TestGit $clone pull -q --ff-only
+    $out = Invoke-All $clone $mode
+    Assert-That '-All relink' ($LASTEXITCODE -eq 0 -and $out -match '2 skill\(s\)') $out
+    $out = Invoke-All $clone 'Check' @('-RequireOrigin')
+    Assert-That '-All check after relink' ($LASTEXITCODE -eq 0) $out
+    $alien = (Get-Item (Join-Path $allTargets 'alien') -Force).Target
+    Assert-That '-All leaves other repositories and copies alone' ("$alien" -match 'foreign' -and -not (Get-Item (Join-Path $allTargets 'copy') -Force).LinkType) "$alien"
+
+    New-Item -ItemType Directory $overlays -Force | Out-Null
+    Set-Content (Join-Path $overlays 'demo.yaml') 'model: inherit'
+    New-Link $clone $allTargets 'Overlay'
+    $out = Invoke-All $clone $mode
+    Assert-That '-All keeps an overlay an overlay' ($LASTEXITCODE -eq 0 -and $out -match 'Linked \(Overlay\).*demo' -and -not (Get-Item (Join-Path $allTargets 'demo') -Force).LinkType) $out
+    Remove-Item (Join-Path $overlays 'demo.yaml')
 
     Invoke-TestGit $dev remote set-url origin (Join-Path $root 'gone.git')
     Assert-Check 'origin unreachable: compares with the last fetch' 0 'WARNING:.*fetch'

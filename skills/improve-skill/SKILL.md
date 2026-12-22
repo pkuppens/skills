@@ -74,6 +74,15 @@ pwsh <clone>/skills/improve-skill/scripts/link-skill.ps1 -Name dependabot -Repo 
 pwsh <clone>/skills/improve-skill/scripts/link-skill.ps1 -Name dependabot -Repo <clone> -Mode Check     # drift report, changes nothing
 ```
 
+`-All` replaces `-Name` for every skill already linked from a clone of this repository (same `origin` URL); other entries are left alone:
+
+```powershell
+pwsh <clone>/skills/improve-skill/scripts/link-skill.ps1 -All -Repo <clone> -Mode Check -RequireOrigin  # exit 1 on any drift
+pwsh <clone>/skills/improve-skill/scripts/link-skill.ps1 -All -Repo <clone> -Mode Junction               # relink all; overlays stay overlays
+```
+
+For daily use, link to a clone that stays on `main`; `git pull --ff-only` there plus the check above is enough, so skills need no staleness check of their own at run time.
+
 `Junction` needs no admin rights. `Overlay` keeps a real directory whose `SKILL.md` is regenerated from canonical plus `~/.claude/skill-overlays/<name>.yaml`; the other entries are junctions or hard links into the clone. An existing real directory is moved to `~/.claude/skill-backups/`, never deleted (a backup inside `skills/` would load as a second skill).
 
 On macOS/Linux, `ln -s <clone>/skills/<name> ~/.claude/skills/<name>` does the Junction job.
