@@ -2,6 +2,9 @@
 <#
 .SYNOPSIS  Link or overlay a canonical pkuppens/skills skill into ~/.claude/skills.
 .PARAMETER Name         Skill folder name under <Repo>/skills.
+.PARAMETER All          Instead of -Name: every skill in TargetRoot that is linked from a clone of <Repo> (same origin URL).
+                        With Check: report each, exit 1 on any DRIFT. Otherwise: relink each to <Repo>; overlays stay
+                        overlays. Other entries (plain copies, other repositories) are not touched. Fetches once.
 .PARAMETER Repo         Path to the pkuppens/skills clone.
 .PARAMETER Mode         Junction | Symlink | Overlay | Check. Check reports drift between the personal copy and
                         <Repo>, and prints a NOTE when <Repo>'s skill folder differs
@@ -11,14 +14,74 @@
 .PARAMETER OverlayRoot  Where <name>.yaml overlays live (default ~/.claude/skill-overlays).
 #>
 param(
-    [Parameter(Mandatory)][string]$Name,
+    [string]$Name,
     [Parameter(Mandatory)][string]$Repo,
     [ValidateSet('Junction', 'Symlink', 'Overlay', 'Check')][string]$Mode = 'Junction',
     [switch]$RequireOrigin,
+    [switch]$All,
+    [switch]$NoFetch,   # internal: -All has already fetched
     [string]$TargetRoot = (Join-Path $HOME '.claude/skills'),
     [string]$OverlayRoot = (Join-Path $HOME '.claude/skill-overlays')
 )
 $ErrorActionPreference = 'Stop'
+if ([bool]$Name -eq [bool]$All) { throw 'Give either -Name or -All' }
+
+# Identifies the repository a folder belongs to, so clones of the same origin match across protocols.
+function Get-RepoId([string]$dir) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $url = git -C $dir remote get-url origin 2>$null
+    if ($url) { return $url.Trim() -replace '^\w+://([^@/]+@)?', '' -replace '^[^@/\\]+@([^:]+):', '$1/' -replace '(\.git)?[\\/]*$', '' }
+    git -C $dir rev-parse --show-toplevel 2>$null
+}
+
+# A link counts when it points at <clone>/skills/<its name> of this repository. A broken link cannot be
+# verified, so the path shape alone decides: it loads nothing as it is.
+function Test-OwnLink($item, [string]$repoId) {
+    if ($item.LinkType -notin 'Junction', 'SymbolicLink') { return $false }
+    $raw = "$(@($item.Target)[0])"
+    if ($raw -notmatch "[\\/]skills[\\/]$([regex]::Escape($item.Name))[\\/]?$") { return $false }
+    if (-not (Test-Path -LiteralPath $raw)) { return $true }
+    (Get-RepoId $raw) -eq $repoId
+}
+
+function Test-OwnOverlay($item, [string]$repoId) {
+    if ($item.LinkType -or -not $item.PSIsContainer) { return $false }
+    if (Test-Path (Join-Path $OverlayRoot "$($item.Name).yaml")) { return Test-Path (Join-Path $Repo "skills/$($item.Name)") }
+    foreach ($c in Get-ChildItem $item.FullName -Directory -Force) {
+        if ($c.LinkType -notin 'Junction', 'SymbolicLink') { continue }
+        $raw = "$(@($c.Target)[0])"
+        if ($raw -match "[\\/]skills[\\/]$([regex]::Escape($item.Name))[\\/]" -and (Test-Path -LiteralPath $raw) -and (Get-RepoId $raw) -eq $repoId) { return $true }
+    }
+    $false
+}
+
+if ($All) {
+    if (-not (Test-Path (Join-Path $Repo 'skills'))) { throw "No skills folder in $Repo" }
+    if (-not (Test-Path $TargetRoot)) { throw "$TargetRoot does not exist" }
+    $repoId = Get-RepoId $Repo
+    if (-not $repoId) { throw "$Repo is not a git checkout; -All cannot tell which links are its own" }
+    if ($Mode -eq 'Check') {
+        $PSNativeCommandUseErrorActionPreference = $false
+        git -C $Repo fetch --quiet origin 2>$null
+        if ($LASTEXITCODE) { Write-Warning 'git fetch failed; comparing with the last fetched state' }
+    }
+    $bad = 0; $count = 0
+    foreach ($item in Get-ChildItem $TargetRoot -Force | Sort-Object Name) {
+        $isOverlay = Test-OwnOverlay $item $repoId
+        if (-not $isOverlay -and -not (Test-OwnLink $item $repoId)) { continue }
+        $count++
+        if (-not (Test-Path (Join-Path $Repo "skills/$($item.Name)/SKILL.md"))) {
+            Write-Output "DRIFT: $($item.Name) is linked but $Repo has no such skill"; $bad = 1; continue
+        }
+        $m = if ($isOverlay -and $Mode -ne 'Check') { 'Overlay' } else { $Mode }
+        try {
+            & $PSCommandPath -Name $item.Name -Repo $Repo -Mode $m -RequireOrigin:$RequireOrigin -NoFetch -TargetRoot $TargetRoot -OverlayRoot $OverlayRoot
+            if ($LASTEXITCODE -and $Mode -eq 'Check') { $bad = 1 }
+        } catch { Write-Output "DRIFT: $($item.Name): $_"; $bad = 1 }
+    }
+    Write-Output "$count skill(s) linked from this repository"
+    exit $bad
+}
 $src = Join-Path $Repo "skills/$Name"
 $dst = Join-Path $TargetRoot $Name
 $overlay = Join-Path $OverlayRoot "$Name.yaml"
@@ -44,8 +107,10 @@ function Resolve-LinkTarget($item) { try { (Resolve-Path -LiteralPath @($item.Ta
 # Returns a note; an empty result means the skill folder equals origin's default branch.
 function Get-OriginNote {
     $PSNativeCommandUseErrorActionPreference = $false
-    git -C $src fetch --quiet origin 2>$null
-    if ($LASTEXITCODE) { Write-Warning 'git fetch failed; comparing with the last fetched state' }
+    if (-not $NoFetch) {
+        git -C $src fetch --quiet origin 2>$null
+        if ($LASTEXITCODE) { Write-Warning 'git fetch failed; comparing with the last fetched state' }
+    }
     $ref = git -C $src symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null
     if (-not $ref) { $ref = 'origin/main' }
     git -C $src rev-parse --quiet --verify "$ref^{commit}" 2>$null | Out-Null
