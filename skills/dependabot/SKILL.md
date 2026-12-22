@@ -155,7 +155,9 @@ rather than by re-reading this table; run it if you change the gate.
 
 **GitHub Actions tags (`@v5` → `@v7`)** have no minor or patch. The
 classifier reports severity `tag`, gate `AUTO` for an increase, and CI is the
-real check. Before approving one, check that the touched workflow runs on pull
+real check. Before approving or writing a bump, check that the tag exists (`gh
+api repos/<owner>/<repo>/git/ref/tags/<tag>`): not every Action publishes a
+floating major tag. Also check that the touched workflow runs on pull
 requests. Single-level versions that are not Actions (Docker, calver) hold.
 See [references/classifier-notes.md](references/classifier-notes.md).
 
@@ -271,6 +273,10 @@ git ls-remote origin refs/heads/<base>        # pre-merge base SHA
 gh run list --repo <repo> --branch <base> --limit 5 \
   --json databaseId,headSha,workflowName,status,conclusion
 ```
+
+With a backlog on one lockfile or direct pins far behind, offer one
+consolidated PR instead of serial merges:
+[references/backlog.md](references/backlog.md).
 
 **The default is to go ahead**: post the reviews and merge without waiting
 for the user. The gates and review checks in Steps 2–6 are what make that safe, and Step 9
@@ -404,6 +410,8 @@ Summarize: how many approved and merged, how many approved but left unmerged
 (and why), how many held (and which gate or review check held them), how many needed CI
 investigation (and the finding), the post-merge base-branch status, any
 revert PR with its state, and the caps that are due or unrecorded. Link each PR.
+New PRs can follow a merge round
+([references/backlog.md](references/backlog.md#a-pass-is-never-final)).
 
 ## Notes
 
@@ -431,6 +439,7 @@ run. A rule with no row is a hypothesis, not policy.
 | Cooldown by severity, dry run of the classifier only | [babblr #373](https://github.com/pkuppens/babblr/pull/373) (jest-dom 8.0.0 plus minors and patches) | expected: review advice, not a hold | Major old enough, minors too young: the worst package decides, and a young minor gets review advice. No comment was posted from the new templates yet. |
 | Merge author refused | [sir-read-a-lot #78](https://github.com/pkuppens/sir-read-a-lot/pull/78) (typescript 5.9.3 to 6.0.3) | `<id>+<login>` noreply refused with `Invalid email address`; merged as `dependabot[bot]` | An account that set up a private email before 2017-07-18 can have only the `<login>@` noreply form: derive the address from your own commits ([#111](https://github.com/pkuppens/skills/issues/111)). The derive-and-retry loop is not yet exercised on a real PR. |
 | Downgrade behind an upgrade title | sir-read-a-lot [#57](https://github.com/pkuppens/sir-read-a-lot/pull/57), [#60](https://github.com/pkuppens/sir-read-a-lot/pull/60), [#61](https://github.com/pkuppens/sir-read-a-lot/pull/61), classifier run on the closed PRs | `conflict`, HOLD | Read every Python file in the diff; any decrease holds ([#110](https://github.com/pkuppens/skills/issues/110)). |
+| Consolidated PR | [sir-read-a-lot #65](https://github.com/pkuppens/sir-read-a-lot/pull/65) (all pins to latest, by hand) | merged after one CI run; 10 Dependabot PRs obsolete | A backlog on one lockfile: one consolidated PR beats serial merges ([#109](https://github.com/pkuppens/skills/issues/109)). |
 
 The review checks (Step 5a) and the major path ran by hand, not yet end to
 end through the skill ([#90](https://github.com/pkuppens/skills/issues/90)).
